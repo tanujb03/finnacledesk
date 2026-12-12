@@ -67,7 +67,38 @@ def search(question: str) -> List[dict]:
     with rule_id, title, text and source (from the passage's metadata), and score: how close it is,
     from 0 to 1, which is 1 minus the cosine distance Chroma returns.
     """
-    raise NotImplementedError("Module 2: fill in search()")
+    # Step 5: Embed the question and open the collection
+    embedding = embed_question(question)
+    collection = open_collection()
+    
+    # Step 6: Query Chroma for closest passages
+    results = collection.query(
+        query_embeddings=[embedding],
+        n_results=TOP_K
+    )
+    
+    # Step 7 & 8: Extract results, calculate scores, and build passage dicts
+    passages = []
+    
+    # Chroma returns parallel lists: ids, metadatas, distances
+    for i in range(len(results['ids'][0])):
+        rule_id = results['ids'][0][i]
+        metadata = results['metadatas'][0][i]
+        distance = results['distances'][0][i]
+        
+        # Calculate score: 1 - distance, clamped to [0, 1]
+        score = 1.0 - distance
+        score = max(0.0, min(1.0, score))
+        
+        passages.append({
+            "rule_id": metadata["rule_id"],
+            "title": metadata["title"],
+            "text": metadata["text"],
+            "source": metadata["source"],
+            "score": score
+        })
+    
+    return passages
 
 
 def found_rule_ids(reply: str, passages: List[dict]) -> List[str]:
@@ -76,4 +107,20 @@ def found_rule_ids(reply: str, passages: List[dict]) -> List[str]:
     A rule ID the search didn't find (for example a made-up FIN-099) is never in the list, so the desk
     never shows it as a source.
     """
-    raise NotImplementedError("Module 2: fill in found_rule_ids()")
+    # Step 9: Extract all rule IDs from the reply
+    extracted_ids = RULE_ID.findall(reply)
+    
+    # Step 10: Build a set of valid rule IDs from passages
+    valid_ids = {p["rule_id"] for p in passages}
+    
+    # Step 11: Filter and deduplicate
+    result = []
+    seen = set()
+    
+    for rule_id in extracted_ids:
+        if rule_id in valid_ids and rule_id not in seen:
+            result.append(rule_id)
+            seen.add(rule_id)
+    
+    # Step 12: Return the filtered list
+    return result
