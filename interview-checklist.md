@@ -35,11 +35,11 @@ Some answers come from what **you** built, and some from the full FinnacleDesk y
 
 For each question, write two or three sentences in your own words, with one real number or file name from your build.
 
-1.
+1.The chat page exists as a separate UI,which then sends the request through,then gemini sends the reply back. The calling happens through call-gemini function,and then the message is sent back to handler.py,to check for things such as 3 tries have failed(raising GEMINI API ERROR). This separation of responsibility is done for achieiving high cohesion,by assigning specific responsibilities to each part. I would'nt add an extra processing inside handler for empty responses,since gemini token counts have to be sent back as they are.
 2.
 3.
-4.
-5.
+4.The retry decorator collects the RuntimeError exception,and uses exponential backoff for waiting times(1s,2s,4s). After the third retry failure,the retry decorator raises a RetryError,which is then handled by handler.py,and converted into a user friendly message to be sent to the UI. Did not work on WiFi,as Gemini rejects it,works on Mobile Hotspot.
+5.Data such as the question itself is sent to the model,the keys are never exposed to the AI agent or the model,they are kept secret in .env ,currently,the answer sent is the same for all employees,the hash does not include ID of the employee.
 6.
-7.
-8.
+7.81 tokens,and duration took lesser than 4 seconds.
+8.Built the gemini-call function(implemented),left the other things as they were. Performed unit and integration tests.Along with a final live-call test.
