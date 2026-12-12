@@ -36,10 +36,11 @@ Some answers come from what **you** built, and some from the full FinnacleDesk y
 For each question, write two or three sentences in your own words, with one real number or file name from your build.
 
 1.The chat page exists as a separate UI,which then sends the request through,then gemini sends the reply back. The calling happens through call-gemini function,and then the message is sent back to handler.py,to check for things such as 3 tries have failed(raising GEMINI API ERROR). This separation of responsibility is done for achieiving high cohesion,by assigning specific responsibilities to each part. I would'nt add an extra processing inside handler for empty responses,since gemini token counts have to be sent back as they are.
-2.
+2. The reply on the UI comes along with citations to the rules which the AI has used to give the answer. These citations are ran through verifiers to make sure they actually are present in the corpus,and thus the trust can be built by user's own verification by checking out the citations in the corpus.
 3.
 4.The retry decorator collects the RuntimeError exception,and uses exponential backoff for waiting times(1s,2s,4s). After the third retry failure,the retry decorator raises a RetryError,which is then handled by handler.py,and converted into a user friendly message to be sent to the UI. Did not work on WiFi,as Gemini rejects it,works on Mobile Hotspot.
 5.Data such as the question itself is sent to the model,the keys are never exposed to the AI agent or the model,they are kept secret in .env ,currently,the answer sent is the same for all employees,the hash does not include ID of the employee.
-6.
+6. For the handbook search,embeddings are stored in the form of vectors,which are then retrieved(top 5,without threshold). The rule ID check uses a set,as a set provides O(1) lookup to see if the stated rule exists in the actual rulebook list formed by iterator.
 7.81 tokens,and duration took lesser than 4 seconds.
-8.Built the gemini-call function(implemented),left the other things as they were. Performed unit and integration tests.Along with a final live-call test.
+For module 2: The overall latency was 5.3s , the searching handbook step gave 5 passages with best cosine rule score as 0.71 . Total 861 tokens were used,a total of one AI call.    
+8.Built the gemini-call function(implemented),left the other things as they were. Performed unit and integration tests.Along with a final live-call test. Built the three functions: split_into_rules(text) in build_index.py , search(question) in handbook_search.py , found_rule_ids(reply,passages) in handbook_search.py ,along with pytest-anyio addition to pyproject.toml . Rest content in module 2 was left as is(including locked testing module). All recommendations were correct. Tag -> Module 2: answers from the handbook. Was also added
