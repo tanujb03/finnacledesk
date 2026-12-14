@@ -1,72 +1,106 @@
-# Requirement Verification Questions - Module 4
+# Requirements Verification Questions - Module 5
 
-## Question 1: Duplicate check timing
-When checking for duplicates (FIN-008), should we include the current claim being filed in the duplicate check, or only the claims already on file?
+Please answer the questions below. Each has options A-D and an "Other" option. I've marked my recommendation with ✓ and explained why in one sentence.
 
-**Options:**
-- A. Only check against `earlier_claims` (what's already filed) *(Recommended)*
-- B. Also check if the claim would duplicate itself
-- C. Other (please describe)
+---
 
-**Reasoning:** The function signature calls it `earlier_claims`, and the tests show claims already on file. The current claim isn't filing twice.
+## Question 1: Signature algorithm details
+
+The task says to use HMAC-SHA256. The token format shows the signature as 64 hexadecimal characters. Should the signature use:
+
+A. HMAC-SHA256, output as 64 lowercase hex characters ✓  
+B. HMAC-SHA256, output as 64 uppercase hex characters  
+C. HMAC-SHA256, output as base64 (not hex)  
+D. HMAC-SHA512, output as 128 hex characters  
+E. Other (please describe):
+
+**Recommendation:** A  
+**Why:** The test file `test_module5.py` shows the expected signature is lowercase hex (`c4cc7040...`), and SHA256 produces 32 bytes = 64 hex characters.
 
 [Answer]:A
 
 ---
 
-## Question 2: Vendor normalization details
-For duplicate detection, vendors match "ignoring capitals and extra spaces". Should we also handle punctuation differences (e.g., "Cafe-Aroma" vs "Cafe Aroma")?
+## Question 2: Token validation for bad claim ID format
 
-**Options:**
-- A. Only lowercase and trim/collapse spaces as stated *(Recommended)*
-- B. Also remove punctuation
-- C. Also handle common abbreviations (St. vs Street)
-- D. Other (please describe)
+A token's claim ID must look like `EXP-0035` (the format from the existing database). If a token has a claim ID in a different format (e.g., `CLAIM-123` or `12345`), should `check_token()`:
 
-**Reasoning:** The docstring and test say "capitals and extra spaces". The test shows `"Cafe  Aroma "` matching `"CAFE AROMA"`. Adding more would go beyond the stated requirement.
+A. Return `("invalid", "", "")` ✓  
+B. Return `("ok", claim_id, decision)` and let the database reject it later  
+C. Return `("expired", claim_id, decision)`  
+D. Raise an exception  
+E. Other (please describe):
+
+**Recommendation:** A  
+**Why:** The docstring says "wrong form" means invalid, and claim IDs in this system follow the EXP-NNNN pattern.
+
+[Answer]:E -> The docstring is correct (dont alter it) except at the point:The number of digitsis not fixed as 4 after E,check the codebase to find out the actual enforced size we are using.
+
+---
+
+## Question 3: Token validation for badly formed expiry
+
+If the expiry part of the token is not a valid integer (e.g., `abc` or `1.5` or empty), should `check_token()`:
+
+A. Return `("invalid", "", "")` ✓  
+B. Treat it as expired  
+C. Raise an exception  
+D. Parse what we can and use 0 for the rest  
+E. Other (please describe):
+
+**Recommendation:** A  
+**Why:** The docstring lists "wrong form" as a reason for invalid, and a non-integer expiry is malformed.
 
 [Answer]:A
 
 ---
 
-## Question 3: Date comparison for the deadline
-For FIN-003, "30 days passes, 31 fails". Is this calendar days from the expense_date to today, inclusive or exclusive of today?
+## Question 4: Handling exactly at expiry time
 
-**Options:**
-- A. Inclusive: (today - expense_date).days <= 30 *(Recommended)*
-- B. Exclusive: (today - expense_date).days < 30
-- C. Other (please describe)
+If `now` equals `expires_at` (the link reaches its expiry at the exact second), should the link be:
 
-**Reasoning:** The test `test_thirty_days_old_passes` has expense_date `2026-11-09` and today `2026-12-09`, which is exactly 30 days. It passes. So 30 is the limit, inclusive.
+A. Treated as expired ✓  
+B. Treated as still valid  
+C. Either is fine, as long as it's consistent  
+D. Depends on the signature  
+E. Other (please describe):
+
+**Recommendation:** A  
+**Why:** The test file explicitly checks `check_token(make_token("EXP-0035", "reject", NOW, KEY), KEY, NOW)[0] == "expired"`, meaning exactly at expiry counts as expired.
 
 [Answer]:A
 
 ---
 
-## Question 4: Multiple rule failures
-If a claim fails more than one rule (e.g., both duplicate and over deadline), which `decided_by` do we return?
+## Question 5: What record_decision returns when the claim status is not 'manager_review'
 
-**Options:**
-- A. The first rule that fails in order (FIN-001, then FIN-003, then FIN-008) *(Recommended)*
-- B. FIN-008 (duplicate) always wins if it fails
-- C. Other (please describe)
+If `record_decision()` is called on a claim that already has status `"approved"` or `"refused"` (not `"manager_review"`), it should:
 
-**Reasoning:** The test `test_a_duplicate_wins_over_the_deadline` shows a claim that is both duplicate and 38 days old returns `decided_by == "FIN-008"`. The docstring says "in this order" but the test shows duplicate wins. I'll follow the test.
+A. Return `False` and change nothing ✓  
+B. Return `True` and overwrite the status anyway  
+C. Raise an exception  
+D. Return `False` and log a warning  
+E. Other (please describe):
 
-[Answer]:B
+**Recommendation:** A  
+**Why:** The test `test_a_claim_that_is_not_waiting_is_never_changed` confirms this: when status is `"refused"`, `record_decision()` returns `False` and status stays `"refused"`.
+
+[Answer]:A
 
 ---
 
-## Question 5: Grade not in the rules
-If the employee's grade is not empty but also not in the meal_limit dictionary (e.g., grade "4" when rules only have "1", "2", "3"), what should happen?
+## Question 6: Transaction and commit behavior in record_decision
 
-**Options:**
-- A. Manager review with decided_by "" *(Recommended)*
-- B. Treat it the same as empty grade
-- C. Refuse the claim
-- D. Other (please describe)
+The rules say `record_decision()` doesn't commit, and `approvals.py` manages the transaction. Should `record_decision()`:
 
-**Reasoning:** The docstring says "no limit known for the grade" goes to manager_review. An unknown grade has no limit.
+A. Run the UPDATE and return the result; no commit, no rollback ✓  
+B. Run the UPDATE inside `BEGIN...COMMIT`  
+C. Run the UPDATE and call `conn.commit()`  
+D. Only prepare the UPDATE statement but not execute it  
+E. Other (please describe):
+
+**Recommendation:** A  
+**Why:** The docstring says "Don't commit: approvals.py runs this inside its own transaction," so we execute the UPDATE but leave transaction control to the caller.
 
 [Answer]:A
 
@@ -74,12 +108,10 @@ If the employee's grade is not empty but also not in the meal_limit dictionary (
 
 ## Assumptions
 
-1. **Date format:** The `expense_date` in the claim dict is a string in ISO format (YYYY-MM-DD), and `today` is a `datetime.date` object. We'll parse the string to compare as dates.
+1. The claim ID format is `EXP-` followed by digits (the pattern used throughout the project).
+2. The decision string is exactly `"approve"` or `"reject"` (lowercase), as shown in the test file and `approvals.py`.
+3. The expiry timestamp is a Unix timestamp (seconds since 1970-01-01 UTC), as shown in the test file using values like `1_800_000_000`.
+4. The signature key is exactly 32 bytes, as shown in the test (`KEY = b"k" * 32`).
+5. `record_decision()` is always called within a transaction managed by the caller (as `approvals.py` does with `BEGIN IMMEDIATE...COMMIT/ROLLBACK`).
 
-2. **Amount type:** The `amount` in the claim is a number (int or float), already parsed from any currency formatting.
-
-3. **Vendor field:** The `vendor` string in both the claim and earlier_claims is a plain string, possibly with leading/trailing spaces and multiple internal spaces.
-
-4. **Check ordering:** The three checks appear in the result's `checks` list in the order FIN-001, FIN-003, FIN-008, even if an earlier one fails (we evaluate all three and report all results).
-
-5. **Empty grade:** If `grade` is an empty string `""`, there's no known limit, so the claim goes to manager review.
+Please fill in your answers above, and I'll write the requirements document.

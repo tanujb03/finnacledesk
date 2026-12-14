@@ -1,56 +1,91 @@
-# Requirements - Module 4: decide_claim()
+# Requirements - Module 5: Signed Links and "First Click Wins"
 
 ## Goal
-Implement `decide_claim()` in `claim_rules.py` to decide whether a confirmed expense claim is approved, refused, or needs manager review, using three financial rules applied in pure Python code with no AI, file access, database, or system clock.
+Implement four functions in `links.py` that create and validate cryptographically signed Approve/Reject links for the manager, and record decisions with "first click wins" protection. A link cannot be forged or altered (HMAC-SHA256 signature), and only the first decision on a claim is recorded, even if two clicks arrive at the same moment (one guarded database UPDATE).
 
 ## Functional Requirements
 
-### FR-1: Check meal limit by grade (FIN-001)
-The claim amount must be at or under the meal limit for the employee's grade. The limits come from `rules["meal_limit"]`, a dict mapping grade strings ("1", "2", "3") to rupee amounts (1500.0, 2000.0, 2500.0). A claim at exactly the limit passes. A claim one rupee over goes to manager review. If the grade is empty or not in the dict, there's no known limit, so it goes to manager review.
+### FR-1: Create a cryptographic signature
+`sign(payload, key)` creates an HMAC-SHA256 signature of the payload string using the secret key, returned as 64 lowercase hexadecimal characters. The signature proves the payload hasn't been altered and was created by someone holding the key.
 
-**Test:** `test_exactly_at_the_meal_limit_passes`, `test_one_rupee_over_the_meal_limit_goes_to_the_manager_not_approval`, `test_the_limit_depends_on_the_grade`, `test_no_known_limit_for_the_grade_goes_to_the_manager`.
+**How enforced:** Use Python's `hmac.HMAC(key, payload.encode('utf-8'), hashlib.sha256)` and return `.hexdigest()` (lowercase hex).
 
-### FR-2: Check the 30-day deadline (FIN-003)
-The expense date must be at most `rules["max_age_days"]` calendar days before `today` (inclusive). Parse `claim["expense_date"]` from string (YYYY-MM-DD) to `datetime.date` and compare as dates, never as text. An expense exactly 30 days old passes; 31 days old is refused with decided_by "FIN-003".
+**Test:** `test_the_signature_is_hmac_sha256_in_hex` checks the exact signature for a known input, verifies different inputs produce different signatures, and confirms the output is 64 lowercase hex characters.
 
-**Test:** `test_thirty_days_old_passes`, `test_thirty_one_days_old_is_refused_by_fin_003`.
+---
 
-### FR-3: Check for duplicate claims (FIN-008)
-Refuse if any claim in `earlier_claims` has the same vendor and expense_date as the current claim. Vendors match ignoring capitals and extra spaces: lowercase both, trim leading/trailing spaces, and collapse runs of internal spaces to one. Build a set of `(normalized_vendor, date)` pairs from `earlier_claims` once at the start, so each duplicate check is a single set lookup (efficient even with many earlier claims). If a duplicate is found, refuse with decided_by "FIN-008". If both the deadline (FIN-003) and duplicate (FIN-008) checks fail, duplicate wins: return "FIN-008".
+### FR-2: Create a signed token
+`make_token(claim_id, decision, expires_at, key)` returns a token in the format `claim_id.decision.expires_at.signature`, where the signature is `sign()` of the first three parts joined by dots. Example: `EXP-0035.approve.1800172800.c4cc7040...` (64-character signature).
 
-**Test:** `test_a_duplicate_is_refused_by_fin_008`, `test_same_vendor_on_another_day_is_not_a_duplicate`, `test_a_duplicate_wins_over_the_deadline`.
+**How enforced:** Join the three parts with dots, call `sign()` on that string, and append the signature as the fourth part.
 
-### FR-4: Return the decision and audit trail
-Return a dict with three keys:
-- `"decision"`: "approved" only if all three rules pass, "refused" if FIN-003 or FIN-008 fails (duplicate wins), or "manager_review" if the meal limit fails or is unknown.
-- `"decided_by"`: "AUTO-001" for approved, "FIN-003" or "FIN-008" for refused (duplicate wins if both fail), or "" for manager review.
-- `"checks"`: a list of three dicts in order (FIN-001, FIN-003, FIN-008), each with `rule_id`, `name`, `checked` (what was compared, as a human-readable string), and `passed` (True/False).
+**Test:** `test_a_good_link_works` creates a token and checks it has the right format (three dots, starts with the claim ID).
 
-**Test:** `test_a_claim_that_passes_all_three_rules_is_approved`, `test_each_check_says_what_was_compared`.
+---
+
+### FR-3: Validate a token's form and signature
+`check_token(token, key, now)` returns `(outcome, claim_id, decision)` where outcome is `"ok"`, `"invalid"` or `"expired"`. The token is invalid if:
+- It doesn't have exactly four dot-separated parts
+- The claim ID doesn't match `EXP-\d+` (EXP- followed by one or more digits)
+- The decision is not exactly `"approve"` or `"reject"`
+- The expiry is not a valid integer (1-12 digits)
+- The signature is not exactly 64 lowercase hex characters
+- The signature doesn't match what `sign()` produces for the first three parts
+
+For invalid tokens, return `("invalid", "", "")`. For valid tokens, check if `now >= expires_at`; if so, return `("expired", claim_id, decision)`. Otherwise return `("ok", claim_id, decision)`.
+
+**How enforced:** Parse the token into four parts, validate each part's format using the pattern from `approvals.py` (`EXP-\d+`, `approve|reject`, 1-12 digits, 64 hex chars), recompute the signature, and compare with `hmac.compare_digest()` (never `==`, to avoid timing attacks that could reveal partial signature matches).
+
+**Test:** `test_a_changed_letter_is_refused` tries changing each part of the token and confirms all are invalid. `test_a_link_signed_with_another_key_is_refused` checks a token made with a different key is invalid. `test_a_badly_formed_token_is_refused` checks empty, too-few-parts, wrong decision, and nonsense tokens. `test_an_expired_link_is_refused` checks a token where `now >= expires_at` returns expired, and exactly at expiry counts as expired.
+
+---
+
+### FR-4: Record the first decision only
+`record_decision(conn, claim_id, new_status)` updates the claim's status and sets `decided_by` to `"manager"`, but only if the claim's current status is `"manager_review"`. Return `True` if a row was updated (this click was first), `False` if not (the claim already had a different status). Use one UPDATE statement:
+
+```sql
+UPDATE claims 
+SET status = ?, decided_by = 'manager' 
+WHERE claim_id = ? AND status = 'manager_review'
+```
+
+The row count from `cursor.rowcount` is 1 if first click, 0 if already decided. Don't commit; the caller manages the transaction.
+
+**How enforced:** The WHERE clause includes `status = 'manager_review'`, so the update only happens if the claim is still waiting. Two clicks at the same moment cannot both succeed because SQLite's transaction isolation ensures only one sees `status = 'manager_review'`.
+
+**Test:** `test_the_first_click_records_the_decision` confirms the first call updates status and returns `True`. `test_a_second_click_changes_nothing` confirms the second call returns `False` and leaves status unchanged. `test_a_claim_that_is_not_waiting_is_never_changed` confirms a claim with status `"refused"` is not changed.
+
+---
 
 ## Guardrails
 
-### GR-1: Pure function
-`decide_claim()` makes no AI call, reads no files, accesses no database, and reads no system clock. Everything it needs arrives as arguments. This makes it easy to test and impossible to fool with prompt injection or manipulated data at decision time.
+### GR-1: Timing-safe signature comparison
+Signatures must be compared with `hmac.compare_digest()`, never `==`. Using `==` would let an attacker measure how long the comparison takes: a mismatch on the first byte is faster than a mismatch on the last byte, revealing information about the correct signature one byte at a time.
 
-**How enforced:** The function signature takes all inputs as arguments. The implementation uses only standard library date parsing and set operations.
+**How enforced:** `check_token()` uses `hmac.compare_digest(computed_signature, provided_signature)` to compare the hex strings.
 
-### GR-2: Fail-safe to manager review
-Anything not clearly fine goes to "manager_review", never to "approved". Examples: amount over the limit, grade not in the rules, any unexpected data. Only a claim that passes all three checks becomes "approved".
+---
 
-**How enforced:** The decision logic checks all three rules. If any check fails in a way that doesn't trigger a refusal (e.g., over limit, unknown grade), the decision is "manager_review".
+### GR-2: Atomic "first click wins"
+The decision must be recorded in one guarded UPDATE, not a read-then-write. If two clicks arrive at the same moment and both read the status first, both would see `"manager_review"` and both would write, breaking "first click wins". A single UPDATE with `WHERE status = 'manager_review'` is atomic: SQLite's transaction isolation ensures only one click can match the WHERE clause.
 
-### GR-3: Accurate audit trail
-Each check records what was compared (the actual values or a description), so a person reviewing the decision can see exactly what the code checked. Never record only "passed" or "failed" without saying what was compared.
+**How enforced:** `record_decision()` uses one UPDATE statement with the status check in the WHERE clause, and returns whether a row was changed.
 
-**How enforced:** Each check dict includes a `"checked"` string with the values or a description: e.g., "₹2501 against limit ₹2500 for grade 3", "expense date 2026-11-08 is 31 days old", "vendor 'Cafe Aroma' and date '2026-12-07' already claimed".
+---
+
+### GR-3: No commit in record_decision
+`record_decision()` must not call `conn.commit()` or `conn.rollback()`. The caller (`approvals.py`) manages the transaction: it runs `BEGIN IMMEDIATE`, calls `record_decision()`, updates the `approval_requests` table, and then commits or rolls back. If `record_decision()` committed, the caller couldn't add the approval_requests update to the same transaction.
+
+**How enforced:** `record_decision()` runs only the UPDATE and returns; no commit, rollback, or BEGIN.
+
+---
 
 ## How Requirements Will Be Tested
 
-1. **Unit tests in `tests/test_module4.py`**: 11 locked tests covering all three rules, edge cases (exactly at limit, exactly 30 days, duplicate vendor normalization), and the decision logic (approved vs refused vs manager review, which rule wins). All must pass.
+1. **Unit tests in `tests/test_module5.py` (locked)**: 11 tests covering signature format, token creation, every kind of invalid token, expiry edge cases (exactly at expiry time), and "first click wins" with concurrent attempts. All must pass.
 
 2. **Full test suite with `uv run pytest`**: All earlier modules' tests still pass, confirming we didn't break existing code.
 
-3. **End-to-end test through the CLI**: `uv run ask.py --receipt receipts/RC-14.png --as E012` reads the receipt, then `uv run ask.py "Yes, file it" --as E012` files it. The result must be "Approved automatically (AUTO-001)", confirming the whole flow works.
+3. **End-to-end test through the CLI**: `uv run approvals.py list` shows a waiting claim with Approve and Reject links. `uv run approvals.py decide "<approve link>"` prints "Decision recorded: approved", and running it again prints "Decision already recorded", confirming the link is validated and only the first click records.
 
 4. **Code quality with `uv run check.py`**: Linting and formatting rules pass.
